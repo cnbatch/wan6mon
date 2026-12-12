@@ -1,0 +1,103 @@
+#!/bin/sh
+#
+# wan6mon - WAN IPv6 (DHCPv6-PD) watchdog for OPNsense / FreeBSD
+#
+# Put this in /usr/local/etc/rc.d/wan6mon (that is what `make install-rc`
+# does), then:
+#
+#	sysrc wan6mon_enable=YES
+#	service wan6mon start
+#
+# The program detaches itself and writes /var/run/wan6mon.pid, so the rc.d
+# helpers below only have to launch it and follow the pid file.
+#
+# PROVIDE: wan6mon
+# REQUIRE: NETWORKING DAEMON
+# BEFORE: SERVERS
+# KEYWORD: nojail
+
+. /etc/rc.subr
+
+name=wan6mon
+rcvar=wan6mon_enable
+
+command="@@SBINDIR@@/${name}"
+conf=/usr/local/etc/${name}/${name}.conf
+pidfile=/var/run/${name}.pid
+required_files=
+start_cmd="${name}_start"
+stop_cmd="${name}_stop"
+status_cmd="${name}_status"
+reload_cmd="${name}_reload"
+extra_commands="status reload"
+export PATH="/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+
+load_rc_config $name
+: ${wan6mon_enable:=NO}
+: ${wan6mon_flags:=}
+
+command_args="-c ${conf} --daemon ${wan6mon_flags}"
+
+wan6mon_start()
+{
+	if [ ! -x "${command}" ]; then
+		echo "${name}: ${command} is missing - run 'make install' first"
+		return 1
+	fi
+	if [ ! -f "${conf}" ]; then
+		echo "${name}: ${conf} not found, using built-in defaults"
+	fi
+	echo -n "Starting ${name}."
+	${command} ${command_args}
+	sleep 1
+	if [ -r "${pidfile}" ] && kill -0 "$(cat ${pidfile})" 2>/dev/null; then
+		echo "."
+		return 0
+	fi
+	echo " failed - try '${command} -f -d' to see what happens"
+	return 1
+}
+
+wan6mon_stop()
+{
+	if [ ! -r "${pidfile}" ]; then
+		echo "${name} is not running (no ${pidfile})"
+		return 0
+	fi
+	pid=$(cat ${pidfile})
+	echo -n "Stopping ${name}."
+	kill -TERM ${pid} 2>/dev/null
+	i=0
+	while [ ${i} -lt 40 ] && kill -0 ${pid} 2>/dev/null; do
+		sleep 0.25
+		i=$((i + 1))
+	done
+	if kill -0 ${pid} 2>/dev/null; then
+		echo " (still alive, sending SIGKILL)"
+		kill -KILL ${pid} 2>/dev/null
+		echo "."
+	else
+		echo "."
+	fi
+	rm -f "${pidfile}"
+	return 0
+}
+
+wan6mon_status()
+{
+	${command} --status -c ${conf}
+}
+
+# SIGHUP makes wan6mon re-open --log-file, which is what newsyslog wants.
+wan6mon_reload()
+{
+	if [ -r "${pidfile}" ] && kill -0 "$(cat ${pidfile})" 2>/dev/null; then
+		echo "Re-opening logs for ${name}."
+		kill -HUP "$(cat ${pidfile})"
+	else
+		echo "${name} is not running"
+		return 1
+	fi
+}
+
+run_rc_command "$1"

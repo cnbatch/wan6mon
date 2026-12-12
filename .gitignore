@@ -1,0 +1,8 @@
+wan6mon
+.build/
+*.o
+*.d
+*.core
+tests/gen_fixtures
+tests/cases/
+tests/out/

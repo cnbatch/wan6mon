@@ -1,0 +1,148 @@
+# wan6mon 配置文件示例
+#
+#   安装：  cp wan6mon.conf.sample /usr/local/etc/wan6mon.conf
+#   校验：  /usr/local/sbin/wan6mon --status
+#   启动：  sysrc wan6mon_enable=YES && service wan6mon start
+#
+# 语法：key = value，一行一条；# 号（行首或前面有空白）之后是注释。
+# 布尔值可用 true/false、yes/no、1/0、on/off。
+# 列表用逗号分隔；命令行用 --set key=value 可覆盖这里的任意一项。
+
+
+# ===================== 网口与健康判定 =====================
+
+# WAN 口。auto = 自动取“IPv4 默认路由所在网口”（PPPoE 拨号后通常就是 pppoe0）。
+# 如果 DHCPv6 客户端跑在别的接口上，就写死，例如 wan_interface = wan。
+wan_interface = auto
+
+# 在哪些网口上要求存在“全局单播 IPv6 地址”(2000::/3)，以此判断 IPv6 是否还在。
+#   any = 除下面忽略列表以外的所有网口（DHCPv6-PD 前缀最终下发到 LAN，推荐）
+#   lan = 只看 lan_interfaces
+#   wan = 只看 WAN 口（只有 ISP 会用 IA_NA 直接给路由器地址时才用）
+v6_scope = any
+
+# v6_scope = lan 时要看的网口（逗号分隔，写完整的网口名）
+lan_interfaces = em1
+
+# 判断 IPv6 时彻底忽略这些网口名 / 网口名前缀。
+# 默认忽略 lo、抓包/同步口和各类隧道口，避免“有固定的 6in4 隧道地址”把
+# 掉前缀这件事掩盖掉。如果你正是用隧道口的 IPv6 判定，请改用
+# v6_scope = lan 并在 lan_interfaces 里写你的内网口。
+ignore_interfaces = lo0
+ignore_prefixes = lo,pflog,pfsync,epair,enc,faith,ipfw,gif,stgif,stf,gre,ng,ovpne,qif,tap
+
+# 需要“有全局 IPv6 地址”才算健康
+require_global_v6 = true
+
+# 需要“有 IPv4 默认路由”才算健康（WAN 没拨上时不算健康）。
+# 纯 IPv6 线路（没有 IPv4 默认路由）请设为 false，并把 wan_interface 写死。
+require_v4_default_route = true
+
+# 需要“有 IPv6 默认路由”才算健康。
+# 注意：像描述里那种 IA_NA=NoAddrsAvail、只下发前缀(PD)的 ISP，路由器自己
+# 往往没有 WAN IPv6 地址、也没有 IPv6 默认路由，此时必须保持 false。
+require_v6_default_route = false
+
+# 已 deprecated（过期中）的全局地址不算健康。实验特性：默认关闭。
+ignore_deprecated_v6 = false
+
+# 多久检查一次（秒）
+v6_check_interval = 10
+
+# IPv6 连续缺失多少秒才认定“真掉了”（防止重拨瞬间误判）
+v6_stability_seconds = 15
+
+# WAN 断开/重连、IPv4 变化之后，给 DHCPv6-PD 多少秒自己恢复
+post_change_grace = 30
+
+# WAN IPv4 变化时是否也主动做一次恢复动作。默认 false（只记录+回调）
+recover_on_ipv4_change = false
+
+
+# ===================== 恢复动作 =====================
+
+# 触发恢复时执行的命令（对应手动流程里的 configctl）。
+# 用 ; 可写多条，按顺序执行；none 表示不执行任何命令（只观察抓包）。
+reconfigure_cmd = configctl interface reconfigure wan
+
+# 第 2 轮及以后执行的命令；不设置则沿用 reconfigure_cmd。
+# 例如先只重启 dhcpv6，实在不行再整体重配 WAN：
+#retry_cmd = configctl interface reconfigure opt1
+retry_cmd = none
+
+# 单条命令的最长执行时间（秒），超时先 SIGTERM 再 SIGKILL
+configctl_timeout = 180
+
+# libpcap 抓包过滤器（等价于手动 tcpdump 的那个过滤器）
+pcap_filter = udp port 546 or udp port 547
+
+# “5 个包没回应就重来”的那个 5。只统计**带 IA_PD** 且无人应答的事务，
+# 因为只申请地址(IA_NA)的 solicit 在这种线路上永远不会被回答。
+max_solicits_no_response = 5
+
+# 完全看不到客户端 DHCPv6 报文多少秒后也重新执行命令（dhclient6 卡死的情况）；
+# 0 = 关闭
+no_client_traffic_timeout = 45
+
+# 一轮（一次 configctl + 等待结果）最多多少秒，超时进入下一轮
+round_timeout = 75
+
+# 一次恢复过程最多多少秒，超时放弃并进入退避
+recovery_timeout = 900
+
+# 一次恢复过程最多执行几轮命令；0 = 不限
+max_rounds = 0
+
+# 看到 REPLY（真正分配了前缀/地址）以后，最多再等多少秒让地址落到网口上
+verify_timeout = 90
+
+# WAN 口消失以后，最多等它回来多少秒
+iface_wait_timeout = 180
+
+# 触发命令之前的短暂等待（秒）
+round_gap = 3
+
+
+# ===================== 失败退避 =====================
+
+cycle_backoff_start = 30
+cycle_backoff_max = 600
+
+
+# ===================== 守护进程 =====================
+
+# true = 自己 fork 到后台（rc.d 启动时用 --daemon 也可）
+daemonize = false
+
+# 置空则不写 pid 文件
+pid_file = /var/run/wan6mon.pid
+
+# 记录当前状态，重启后能看出来上次是不是正在恢复中；置空则不写
+state_file = /var/db/wan6mon/state
+
+# 每次状态变化时执行的回调（用 /bin/sh -c 执行）。
+# 环境变量：WAN6MON_EVENT（IPV6_LOST / IPV6_OK / IPV4_CHANGED / WAN_UP /
+# WAN_DOWN / RECOVERY_START / RECOVERY_OK / RECOVERY_FAIL / DHCPV6_ASSIGNMENT）、
+# WAN6MON_WAN、WAN6MON_IPV4、WAN6MON_IPV6、WAN6MON_STATE、WAN6MON_DETAIL。
+# 例：notify_command = /usr/local/bin/notify.sh "$WAN6MON_EVENT" "$WAN6MON_WAN"
+notify_command = none
+
+
+# ===================== 抓包留档（排查用） =====================
+
+# 每次进入恢复过程时，把该轮抓到的包写成 .pcap 保存到这个目录；none = 关闭
+pcap_save_dir = none
+pcap_save_prefix = wan6mon
+pcap_save_keep = 16
+
+
+# ===================== 日志 =====================
+
+# 额外写到文件（配合 newsyslog 时，SIGHUP 会让 wan6mon 重开该文件）
+log_file = none
+
+# syslog 的 facility：daemon、local0..local7 等
+facility = daemon
+
+# 详细日志（等价于 -d）：每个 DHCPv6 包一行
+debug = false
